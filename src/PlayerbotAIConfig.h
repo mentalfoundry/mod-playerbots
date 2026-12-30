@@ -177,6 +177,8 @@ public:
     uint32 RandomBotPrintStatsInterval;
     uint32 MinRandomBotsPriceChangeInterval, MaxRandomBotsPriceChangeInterval;
     uint32 DisabledWithoutRealPlayerLoginDelay, DisabledWithoutRealPlayerLogoutDelay;
+    bool GuildBotsOnlyWithRealGuildmates;
+    uint32 GuildBotsLoginDelay, GuildBotsLogoutDelay;
     bool RandomBotJoinLfg;
     bool RandomBotJoinLfgOutleveledExpansion;
 

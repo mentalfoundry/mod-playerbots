@@ -277,6 +277,15 @@ private:
     uint32 GetScheduledBotCount();
     bool IsRemovableBot(Player* bot);
     bool ProcessBot(uint32 bot);
+
+    // Guild bots: randombots in a guild led by a real player (Playerbots.GuildBotsOnlyWithRealGuildmates)
+    void UpdateGuildBotPresence();
+    bool IsRealPlayerGuild(uint32 guildId);
+    bool IsGuildBotsAllowedOnline(uint32 guildId);
+    bool IsGuildBotHeldOffline(uint32 bot);
+    std::unordered_map<uint32, time_t> _realGuildOnlineSince; // guild -> when its real members came online
+    std::unordered_map<uint32, time_t> _realGuildLastSeen;    // guild -> last time a real member was online
+    std::unordered_set<uint32> _realGuildBotsQueued;          // guilds whose bots were queued for login this session
     void ScheduleRandomize(uint32 bot, uint32 time);
     void RandomTeleport(Player* bot);
     void RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false);

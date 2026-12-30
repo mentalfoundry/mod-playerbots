@@ -106,6 +106,9 @@ bool PlayerbotAIConfig::Initialize()
     LootDelay = sConfigMgr->GetOption<int32>("Playerbots.LootDelay", 1000);
     DisabledWithoutRealPlayerLoginDelay = sConfigMgr->GetOption<int32>("Playerbots.DisabledWithoutRealPlayerLoginDelay", 30);
     DisabledWithoutRealPlayerLogoutDelay = sConfigMgr->GetOption<int32>("Playerbots.DisabledWithoutRealPlayerLogoutDelay", 300);
+    GuildBotsOnlyWithRealGuildmates = sConfigMgr->GetOption<bool>("Playerbots.GuildBotsOnlyWithRealGuildmates", false);
+    GuildBotsLoginDelay = sConfigMgr->GetOption<int32>("Playerbots.GuildBotsLoginDelay", 30);
+    GuildBotsLogoutDelay = sConfigMgr->GetOption<int32>("Playerbots.GuildBotsLogoutDelay", 300);
 
     FarDistance = sConfigMgr->GetOption<float>("Playerbots.FarDistance", 20.0f);
     SightDistance = sConfigMgr->GetOption<float>("Playerbots.SightDistance", 100.0f);

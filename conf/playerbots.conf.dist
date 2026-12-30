@@ -118,6 +118,16 @@ Playerbots.DisabledWithoutRealPlayer = 0
 Playerbots.DisabledWithoutRealPlayerLoginDelay = 30
 Playerbots.DisabledWithoutRealPlayerLogoutDelay = 300
 
+# Randombots in a guild led by a real player only log in while a real member of that guild is online
+# If enabled, such guild bots are kept out of the randombot population while none of their real guildmates
+# is online, log in GuildBotsLoginDelay seconds (default: 30) after a real guildmate logs in (on top of the
+# normal population, which is then trimmed back with other bots), and log out GuildBotsLogoutDelay seconds
+# (default: 300) after the last real guildmate logs out. Bots grouped with a real player are never logged out.
+# Default: 0 (disabled)
+Playerbots.GuildBotsOnlyWithRealGuildmates = 0
+Playerbots.GuildBotsLoginDelay = 30
+Playerbots.GuildBotsLogoutDelay = 300
+
 # Online randombots count change
 #   0 = Static:     Fixed random count rolled once at server start, between Min/MaxRandomBots.
 #   1 = Variable:   Fluctuating random count rolled at server start, between Min/MaxRandomBots.

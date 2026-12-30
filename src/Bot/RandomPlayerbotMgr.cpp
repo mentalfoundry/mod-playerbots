@@ -12,6 +12,7 @@
 #include "Cell.h"
 #include "CellImpl.h"
 #include "ChannelMgr.h"
+#include "CharacterCache.h"
 #include "Common.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
@@ -20,6 +21,7 @@
 #include "FleeManager.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
+#include "GuildMgr.h"
 #include "JsonUtils.h"
 #include "LFGMgr.h"
 #include "MapMgr.h"
@@ -357,6 +359,10 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
     }
 
     GetBots();
+
+    if (sPlayerbotAIConfig.GuildBotsOnlyWithRealGuildmates)
+        UpdateGuildBotPresence();
+
     // Copied deliberately: ProcessBot() erases from currentBots while this is
     // being iterated below, so the loops must run over a snapshot.
     std::unordered_set<uint32> availableBots = currentBots;
@@ -780,7 +786,8 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
             if (GetEventValue(charInfo.guid, "add") ||
                 GetPlayerBot(charInfo.guid) ||
                 currentBots.contains(charInfo.guid) ||
-                (sPlayerbotAIConfig.DisableDeathKnightLogin && charInfo.rClass == CLASS_DEATH_KNIGHT))
+                (sPlayerbotAIConfig.DisableDeathKnightLogin && charInfo.rClass == CLASS_DEATH_KNIGHT) ||
+                IsGuildBotHeldOffline(charInfo.guid))
                 return false;
 
             SetEventValue(charInfo.guid, "add", 1, YEAR);
@@ -867,6 +874,11 @@ bool RandomPlayerbotMgr::IsRemovableBot(Player* bot)
 
     // In a dungeon or raid (IsDungeon() covers both).
     if (bot->GetMap()->IsDungeon())
+        return false;
+
+    // Guild bot whose real guildmates are online: it is on top of the population, trim other bots instead.
+    if (sPlayerbotAIConfig.GuildBotsOnlyWithRealGuildmates && bot->GetGuildId() &&
+        IsRealPlayerGuild(bot->GetGuildId()) && IsGuildBotsAllowedOnline(bot->GetGuildId()))
         return false;
 
     // Controlled by a real player. IsRandomBot is not enough if a real player is logged into a randombot.
@@ -972,6 +984,135 @@ uint32 RandomPlayerbotMgr::RemoveRandomBots()
                   maxAllowedBotCount);
 
     return toLogout.size();
+}
+
+// Guild bots (Playerbots.GuildBotsOnlyWithRealGuildmates): randombots in a guild led by a real player only play
+// while a real member of that guild is online.
+
+// A guild is "real" when its leader is not on a randombot account. Checked live rather than through the hourly
+// PlayerbotGuildMgr cache, so a newly founded guild applies at once.
+bool RandomPlayerbotMgr::IsRealPlayerGuild(uint32 guildId)
+{
+    if (!guildId)
+        return false;
+
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild)
+        return false;
+
+    uint32 leaderAccount = sCharacterCache->GetCharacterAccountIdByGuid(guild->GetLeaderGUID());
+    return leaderAccount && !sPlayerbotAIConfig.IsInRandomAccountList(leaderAccount);
+}
+
+// A guild's bots may be online once a real member has been online for GuildBotsLoginDelay, and stay allowed until
+// GuildBotsLogoutDelay after the last real member left.
+bool RandomPlayerbotMgr::IsGuildBotsAllowedOnline(uint32 guildId)
+{
+    time_t const now = time(nullptr);
+    bool const queued = _realGuildBotsQueued.contains(guildId);
+
+    auto since = _realGuildOnlineSince.find(guildId);
+    if (since != _realGuildOnlineSince.end())
+        return queued || now >= since->second + time_t(sPlayerbotAIConfig.GuildBotsLoginDelay);
+
+    auto seen = _realGuildLastSeen.find(guildId);
+    return queued && seen != _realGuildLastSeen.end() &&
+           now <= seen->second + time_t(sPlayerbotAIConfig.GuildBotsLogoutDelay);
+}
+
+// True for a bot (online or not) whose guild is real but has no real member online, so it must stay offline.
+bool RandomPlayerbotMgr::IsGuildBotHeldOffline(uint32 bot)
+{
+    if (!sPlayerbotAIConfig.GuildBotsOnlyWithRealGuildmates)
+        return false;
+
+    uint32 guildId = sCharacterCache->GetCharacterGuildIdByGuid(ObjectGuid::Create<HighGuid::Player>(bot));
+    return guildId && IsRealPlayerGuild(guildId) && !IsGuildBotsAllowedOnline(guildId);
+}
+
+void RandomPlayerbotMgr::UpdateGuildBotPresence()
+{
+    time_t const now = time(nullptr);
+
+    // Real guilds with a real member online right now
+    std::unordered_set<uint32> onlineGuilds;
+    for (Player* player : players)
+    {
+        if (!player || !player->IsInWorld() || !IsRealPlayer(player))
+            continue;
+
+        uint32 guildId = player->GetGuildId();
+        if (guildId && IsRealPlayerGuild(guildId))
+            onlineGuilds.insert(guildId);
+    }
+
+    for (uint32 guildId : onlineGuilds)
+    {
+        _realGuildLastSeen[guildId] = now;
+        _realGuildOnlineSince.try_emplace(guildId, now);
+    }
+
+    for (auto itr = _realGuildOnlineSince.begin(); itr != _realGuildOnlineSince.end();)
+        itr = onlineGuilds.contains(itr->first) ? std::next(itr) : _realGuildOnlineSince.erase(itr);
+
+    // Bring a guild's bots in once its real members have been online for the login delay. They are logged in on
+    // top of the normal population (RemoveRandomBots then trims other bots, see IsRemovableBot).
+    for (uint32 guildId : onlineGuilds)
+    {
+        if (_realGuildBotsQueued.contains(guildId) || !IsGuildBotsAllowedOnline(guildId))
+            continue;
+
+        _realGuildBotsQueued.insert(guildId);
+
+        QueryResult result = CharacterDatabase.Query("SELECT `guid` FROM `guild_member` WHERE `guildid` = {}", guildId);
+        if (!result)
+            continue;
+
+        uint32 loggingIn = 0;
+        do
+        {
+            uint32 bot = result->Fetch()[0].Get<uint32>();
+            if (!IsRandomBot(bot) || GetPlayerBot(bot))
+                continue;
+
+            SetEventValue(bot, "add", 1, YEAR);
+            currentBots.insert(bot);
+            if (ProcessBot(bot))
+                ++loggingIn;
+        } while (result->NextRow());
+
+        LOG_DEBUG("playerbots", "Guild {}: real guildmate online, logging in {} guild bots", guildId, loggingIn);
+    }
+
+    // Log out guild bots once their real guildmates have all been gone for the logout delay
+    std::vector<ObjectGuid> toLogout;
+    for (auto const& [guid, bot] : playerBots)
+    {
+        if (!bot || !IsRandomBot(bot))
+            continue;
+
+        uint32 guildId = bot->GetGuildId();
+        if (!guildId || !IsRealPlayerGuild(guildId) || IsGuildBotsAllowedOnline(guildId))
+            continue;
+
+        if (IsRemovableBot(bot))
+            toLogout.push_back(guid);
+    }
+
+    for (ObjectGuid guid : toLogout)
+    {
+        uint32 bot = guid.GetCounter();
+        SetEventValue(bot, "add", 0, 0);
+        currentBots.erase(bot);
+        LogoutPlayerBot(guid);
+    }
+
+    if (!toLogout.empty())
+        LOG_DEBUG("playerbots", "Logged-out {} guild bots, no real guildmate online", toLogout.size());
+
+    // Forget guilds whose session has fully ended, so their bots are brought in again next time
+    for (auto itr = _realGuildBotsQueued.begin(); itr != _realGuildBotsQueued.end();)
+        itr = IsGuildBotsAllowedOnline(*itr) ? std::next(itr) : _realGuildBotsQueued.erase(itr);
 }
 
 // Population target for RandomBotCountMode 2: a 24 hour cycle ramping from MinRandomBots at RandomBotCountMinTime
@@ -1586,6 +1727,14 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
     uint32 randomTime;
     if (!player)
     {
+        // Guild bot without a real guildmate online: drop it from the population so another bot takes its place
+        if (IsGuildBotHeldOffline(bot))
+        {
+            SetEventValue(bot, "add", 0, 0);
+            currentBots.erase(bot);
+            return false;
+        }
+
         AddPlayerBot(botGUID, 0);
         randomTime = urand(1, 2);
 
