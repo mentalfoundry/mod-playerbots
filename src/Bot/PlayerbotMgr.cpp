@@ -38,7 +38,9 @@
 #include <iomanip>
 #include <memory>
 #include <openssl/sha.h>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <unordered_set>
 
@@ -901,16 +903,47 @@ std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, Obje
     return "unknown command";
 }
 
-// Added for gender choice : Returns the gender of an offline character: 0 = male, 1 = female.
-static uint8 GetOfflinePlayerGender(ObjectGuid guid)
+// addclass race argument: returns RACE_NONE for an unknown name.
+static uint8 ParseAddClassRace(std::string const& name)
 {
-    QueryResult result = CharacterDatabase.Query(
-        "SELECT gender FROM characters WHERE guid = {}", guid.GetCounter());
+    static std::unordered_map<std::string, uint8> const races = {
+        {"human", RACE_HUMAN},        {"dwarf", RACE_DWARF},     {"nightelf", RACE_NIGHTELF},
+        {"ne", RACE_NIGHTELF},        {"gnome", RACE_GNOME},     {"draenei", RACE_DRAENEI},
+        {"orc", RACE_ORC},            {"undead", RACE_UNDEAD_PLAYER}, {"forsaken", RACE_UNDEAD_PLAYER},
+        {"tauren", RACE_TAUREN},      {"troll", RACE_TROLL},     {"bloodelf", RACE_BLOODELF},
+        {"be", RACE_BLOODELF}};
 
-    if (result)
-        return (*result)[0].Get<uint8>();       // 0 = male, 1 = female
+    auto const itr = races.find(name);
+    return itr != races.end() ? itr->second : uint8(RACE_NONE);
+}
 
-    return GENDER_MALE;                         // fallback value
+static std::string AddClassRaceName(uint8 race)
+{
+    switch (race)
+    {
+        case RACE_HUMAN:
+            return "Human";
+        case RACE_ORC:
+            return "Orc";
+        case RACE_DWARF:
+            return "Dwarf";
+        case RACE_NIGHTELF:
+            return "Night Elf";
+        case RACE_UNDEAD_PLAYER:
+            return "Undead";
+        case RACE_TAUREN:
+            return "Tauren";
+        case RACE_GNOME:
+            return "Gnome";
+        case RACE_TROLL:
+            return "Troll";
+        case RACE_BLOODELF:
+            return "Blood Elf";
+        case RACE_DRAENEI:
+            return "Draenei";
+        default:
+            return "Unknown";
+    }
 }
 
 bool PlayerbotMgr::HandlePlayerbotMgrCommand(ChatHandler* handler, char const* args)
@@ -955,17 +988,20 @@ std::vector<std::string> PlayerbotHolder::HandlePlayerbotCommand(char const* arg
     if (!*args)
     {
         messages.push_back("usage: list/reload/tweak/self or add/addaccount/init/remove PLAYERNAME\n");
-        messages.push_back("usage: addclass CLASSNAME [male|female|0|1]");
+        messages.push_back("usage: addclass CLASSNAME [RACE] [male|female|0|1]");
         return messages;
     }
 
     char* cmd = strtok((char*)args, " ");
     char* charname = strtok(nullptr, " ");
-    char* genderArg = strtok(nullptr, " ");    // Added for gender choice [male|female|0|1] optionnel
+    // addclass options, in any order: race and gender [male|female|0|1]
+    char* addClassOption1 = strtok(nullptr, " ");
+    char* addClassOption2 = strtok(nullptr, " ");
 
     if (!cmd)
     {
-        messages.push_back("usage: list/reload/tweak/self or add/init/remove PLAYERNAME or addclass CLASSNAME [male|female]");
+        messages.push_back(
+            "usage: list/reload/tweak/self or add/init/remove PLAYERNAME or addclass CLASSNAME [RACE] [male|female]");
         return messages;
     }
 
@@ -1200,23 +1236,31 @@ std::vector<std::string> PlayerbotHolder::HandlePlayerbotCommand(char const* arg
             messages.push_back("Error: Invalid Class. Try again.");
             return messages;
         }
-        //  Added for gender choice : Parsing gender
-        int8 gender = -1; // -1 = gender will be random
-        if (genderArg)
+        // Options in any order: race and gender. RACE_NONE and -1 mean random.
+        int8 gender = -1;
+        uint8 race = RACE_NONE;
+        for (char const* option : {addClassOption1, addClassOption2})
         {
-            std::string g = genderArg;
-            std::transform(g.begin(), g.end(), g.begin(), ::tolower);
+            if (!option)
+                continue;
 
-            if (g == "male" || g == "0")
-                gender = GENDER_MALE; // 0
-            else if (g == "female" || g == "1")
-                gender = GENDER_FEMALE; // 1
+            std::string value = option;
+            std::transform(value.begin(), value.end(), value.begin(), ::tolower);
+
+            if (value == "male" || value == "0")
+                gender = GENDER_MALE;
+            else if (value == "female" || value == "1")
+                gender = GENDER_FEMALE;
+            else if (uint8 parsedRace = ParseAddClassRace(value))
+                race = parsedRace;
             else
             {
-                messages.push_back("Unknown gender : " + g + " (male/female/0/1)");
+                messages.push_back("Unknown race or gender: " + value +
+                                   " (human/dwarf/nightelf/gnome/draenei/orc/undead/tauren/troll/bloodelf, "
+                                   "male/female)");
                 return messages;
             }
-        } //end
+        }
 
         if (claz == 6 && master->GetLevel() < sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL))
         {
@@ -1224,23 +1268,48 @@ std::vector<std::string> PlayerbotHolder::HandlePlayerbotCommand(char const* arg
             return messages;
         }
         uint8 teamId = master->GetTeamId(true);
+
+        if (race != RACE_NONE)
+        {
+            if (!sObjectMgr->GetPlayerInfo(race, claz))
+            {
+                messages.push_back(AddClassRaceName(race) + " cannot be " + std::string(charname) + ".");
+                return messages;
+            }
+
+            if (Player::TeamIdForRace(race) != teamId)
+            {
+                messages.push_back(AddClassRaceName(race) + " is not available to the " +
+                                   (teamId == TEAM_ALLIANCE ? "Alliance" : "Horde") + ".");
+                return messages;
+            }
+        }
+
         std::unordered_set<ObjectGuid> const& guidCache = sRandomPlayerbotMgr.addclassCache[RandomPlayerbotMgr::GetTeamClassIdx(teamId == TEAM_ALLIANCE, claz)];
+
+        // A character is free when it is not online, not loading and not in a real player's guild.
+        auto const isFree = [&](ObjectGuid const& guid) -> bool
+        {
+            if (botLoading.find(guid) != botLoading.end())
+                return false;
+            if (ObjectAccessor::FindConnectedPlayer(guid))
+                return false;
+            uint32 guildId = sCharacterCache->GetCharacterGuildIdByGuid(guid);
+            return !(guildId && PlayerbotGuildMgr::instance().IsRealGuild(guildId));
+        };
+
+        // Race and gender come from the character cache, so no database query is necessary.
+        auto const matches = [&](CharacterCacheEntry const* character) -> bool
+        {
+            return character && (gender == -1 || character->Sex == uint8(gender)) &&
+                   (race == RACE_NONE || character->Race == race);
+        };
+
         auto const pickFirstEligible = [&](auto const& pool) -> ObjectGuid
         {
             for (ObjectGuid const& guid : pool)
-            {
-                // If the user requested a specific gender, skip any character that doesn't match.
-                if (gender != -1 && GetOfflinePlayerGender(guid) != gender)
-                    continue;
-                if (botLoading.find(guid) != botLoading.end())
-                    continue;
-                if (ObjectAccessor::FindConnectedPlayer(guid))
-                    continue;
-                uint32 guildId = sCharacterCache->GetCharacterGuildIdByGuid(guid);
-                if (guildId && PlayerbotGuildMgr::instance().IsRealGuild(guildId))
-                    continue;
-                return guid;
-            }
+                if (matches(sCharacterCache->GetCharacterCacheByGuid(guid)) && isFree(guid))
+                    return guid;
             return ObjectGuid::Empty;
         };
 
@@ -1257,9 +1326,34 @@ std::vector<std::string> PlayerbotHolder::HandlePlayerbotCommand(char const* arg
         else
             picked = pickFirstEligible(guidCache);
 
-        if (picked.IsEmpty())
+        if (picked.IsEmpty() && race == RACE_NONE)
         {
             messages.push_back("Add class failed, no available characters!");
+            return messages;
+        }
+
+        if (picked.IsEmpty())
+        {
+            // Tell the player which races still have a free character of this class and gender.
+            std::set<std::string> availableRaces;
+            for (ObjectGuid const& guid : guidCache)
+            {
+                CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(guid);
+                if (character && (gender == -1 || character->Sex == uint8(gender)) && isFree(guid))
+                    availableRaces.insert(AddClassRaceName(character->Race));
+            }
+
+            std::string message = "No " + AddClassRaceName(race) + " " + std::string(charname) + " is available.";
+            if (availableRaces.empty())
+                message += " No other race is available for this class.";
+            else
+            {
+                message += " Available races:";
+                for (std::string const& name : availableRaces)
+                    message += " " + name + (name == *availableRaces.rbegin() ? "." : ",");
+            }
+
+            messages.push_back(message);
             return messages;
         }
 
