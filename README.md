@@ -30,6 +30,56 @@ Features include:
 
 We also have a **[Discord server](https://discord.gg/NQm5QShwf9)** where you can discuss the project, ask questions, and get involved in the community!
 
+## About this fork (DazerothCore)
+
+This is a fork of [mod-playerbots/mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) for a small private server. The `master` branch mirrors upstream. The `dazerothcore` branch holds the changes below. Upstream updates are merged into it, not rebased. The changes do not need any core changes: the `dazerothcore` branch builds with the normal [Playerbot core branch](https://github.com/mod-playerbots/azerothcore-wotlk/tree/Playerbot).
+
+### Guild bots only with a real guildmate online
+
+A new option for small servers. When several people play, the random bots in one player's guild keep levelling and questing while a different player is online. They then race ahead of their guild. With this option on, random bots in a guild led by a real player stay offline until a real member of that guild logs in:
+
+- They log in `GuildBotsLoginDelay` seconds (30 by default) after a real guildmate logs in. They are added on top of the normal random bot count, and other bots are trimmed back to make room.
+- They log out `GuildBotsLogoutDelay` seconds (300 by default) after the last real guildmate logs out.
+- A bot that is in a group with a real player does not log out.
+
+The option is off by default. To turn it on, set this in `playerbots.conf`:
+
+```ini
+Playerbots.GuildBotsOnlyWithRealGuildmates = 1
+Playerbots.GuildBotsLoginDelay = 30
+Playerbots.GuildBotsLogoutDelay = 300
+```
+
+It works well with `Playerbots.DisabledWithoutRealPlayer = 1`, which keeps all random bots offline while no real player is online.
+
+### Pick a race with `addclass`
+
+`addclass` adds a bot of a given class from the addclass account pool. On this branch it also takes an optional race. The race and gender can be in any order:
+
+```
+.playerbot bot addclass <class> [race] [male|female]
+```
+
+| Option | Values |
+|---|---|
+| Class | `warrior`, `paladin`, `hunter`, `rogue`, `priest`, `dk`, `shaman`, `mage`, `warlock`, `druid` |
+| Race | `human`, `dwarf`, `nightelf` (`ne`), `gnome`, `draenei`, `orc`, `undead` (`forsaken`), `tauren`, `troll`, `bloodelf` (`be`) |
+| Gender | `male` (`0`), `female` (`1`) |
+
+Class names must be in lower case. Race and gender names can be in any case. A `dk` needs the master to be at least the Death Knight start level (`StartHeroicPlayerLevel` in `worldserver.conf`, 55 by default).
+
+Examples:
+
+```
+.playerbot bot addclass mage gnome female
+.playerbot bot addclass female paladin draenei
+.playerbot bot addclass hunter
+```
+
+The command shows an error if the race cannot be that class (for example, a Gnome druid) or belongs to the other faction. The pool holds a fixed set of characters, so a valid race and class can still have no character free. In that case the command lists the races that have a free character of that class, for example: `No Troll rogue is available. Available races: Blood Elf, Orc, Undead.`
+
+Race and gender come from the server's character cache, so the command no longer runs a database query for each candidate character.
+
 ## Installation
 
 Supported platforms are Ubuntu, Windows, and macOS. Other Linux distributions may work, but may not receive support.
