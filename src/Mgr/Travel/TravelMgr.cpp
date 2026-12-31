@@ -68,6 +68,30 @@ static Capital const* FindCapitalByBanker(uint16 bankerEntry)
     return nullptr;
 }
 
+// Service NPCs that real players visit in a capital city. Bots that populate a city arrive at these NPCs.
+static constexpr uint32 CAPITAL_SPOT_NPC_FLAGS = UNIT_NPC_FLAG_BANKER | UNIT_NPC_FLAG_AUCTIONEER |
+                                                 UNIT_NPC_FLAG_INNKEEPER | UNIT_NPC_FLAG_FLIGHTMASTER |
+                                                 UNIT_NPC_FLAG_TRAINER | UNIT_NPC_FLAG_VENDOR;
+// Distance in yards in front of the NPC for a capital city spot.
+static constexpr float CAPITAL_SPOT_DISTANCE = 4.0f;
+
+bool TravelMgr::GetCapitalTeam(uint32 zoneId, TeamId& team)
+{
+    Capital const* capital = FindCapitalByZone(zoneId);
+    if (!capital)
+        return false;
+
+    team = capital->team;
+    return true;
+}
+
+std::vector<WorldLocation> const& TravelMgr::GetCapitalSpots(uint32 zoneId) const
+{
+    static std::vector<WorldLocation> const noSpots;
+    auto const itr = capitalSpotCache.find(zoneId);
+    return itr != capitalSpotCache.end() ? itr->second : noSpots;
+}
+
 static int GetCityWeight(uint32 zoneId)
 {
     switch (zoneId)
@@ -4752,6 +4776,15 @@ void TravelMgr::PrepareDestinationCache()
 
         uint32 areaId = area->zone ? area->zone : area->ID;
 
+        // CAPITAL CITY SPOTS (Playerbots.CityPopulateWithRealPlayer)
+        if ((creatureTemplate->npcflag & CAPITAL_SPOT_NPC_FLAGS) && (creatureData.phaseMask & PHASEMASK_NORMAL) &&
+            FindCapitalByZone(areaId))
+        {
+            capitalSpotCache[areaId].push_back(WorldLocation(mapId, x + cos(orient) * CAPITAL_SPOT_DISTANCE,
+                                                             y + sin(orient) * CAPITAL_SPOT_DISTANCE, z + 0.5f,
+                                                             orient + M_PI));
+        }
+
         // CREATURES
         if (creatureTemplate->npcflag == 0 &&
             creatureTemplate->lootid != 0 &&
@@ -4965,6 +4998,12 @@ void TravelMgr::PrepareDestinationCache()
     }
 
     LOG_INFO("playerbots", ">> {} flight masters and {} innkeepers and {} banker locations for level collected.", flightMastersCount, innkeepersCount, bankerCount);
+
+    size_t capitalSpotCount = 0;
+    for (auto const& [zoneId, spots] : capitalSpotCache)
+        capitalSpotCount += spots.size();
+    LOG_INFO("playerbots", ">> {} NPC spots in {} capital cities collected.", capitalSpotCount,
+             capitalSpotCache.size());
 }
 
 void TravelMgr::PrepareQuestGiverTeleportIndex()

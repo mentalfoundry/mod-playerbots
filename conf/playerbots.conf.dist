@@ -128,6 +128,20 @@ Playerbots.GuildBotsOnlyWithRealGuildmates = 0
 Playerbots.GuildBotsLoginDelay = 30
 Playerbots.GuildBotsLogoutDelay = 300
 
+# Populate capital cities while a real player is in them
+# If enabled, idle randombots of the city's faction are teleported into a capital (Stormwind, Orgrimmar, Shattrath
+# and the other capitals) while a real (non-GM) player is in it, until the city holds CityPopulateTarget bots.
+# Up to CityPopulateArrivalsPerCheck bots arrive at each randombot update (Playerbots.RandomBotUpdateInterval).
+# They arrive at city NPCs out of sight of the real players, and only wander, visit NPCs and rest while in the city.
+# Bots below CityPopulateMinLevel, grouped bots, and bots in a zone with a real player are not used.
+# The bots resume their normal activities CityPopulateStayTime seconds after the last real player left the city.
+# Default: 0 (disabled)
+Playerbots.CityPopulateWithRealPlayer = 0
+Playerbots.CityPopulateTarget = 25
+Playerbots.CityPopulateMinLevel = 10
+Playerbots.CityPopulateArrivalsPerCheck = 4
+Playerbots.CityPopulateStayTime = 300
+
 # Online randombots count change
 #   0 = Static:     Fixed random count rolled once at server start, between Min/MaxRandomBots.
 #   1 = Variable:   Fluctuating random count rolled at server start, between Min/MaxRandomBots.

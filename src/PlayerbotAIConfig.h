@@ -179,6 +179,8 @@ public:
     uint32 DisabledWithoutRealPlayerLoginDelay, DisabledWithoutRealPlayerLogoutDelay;
     bool GuildBotsOnlyWithRealGuildmates;
     uint32 GuildBotsLoginDelay, GuildBotsLogoutDelay;
+    bool CityPopulateWithRealPlayer;
+    uint32 CityPopulateTarget, CityPopulateMinLevel, CityPopulateArrivalsPerCheck, CityPopulateStayTime;
     bool RandomBotJoinLfg;
     bool RandomBotJoinLfgOutleveledExpansion;
 

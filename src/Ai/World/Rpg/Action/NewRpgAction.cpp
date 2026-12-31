@@ -253,6 +253,10 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
     switch (status)
     {
         case RPG_IDLE:
+            // A bot that populates a capital city stays in it: no status that moves it away
+            if (info.cityVisitZone && bot->GetZoneId() == info.cityVisitZone)
+                return RandomChangeStatus({RPG_WANDER_NPC, RPG_WANDER_RANDOM, RPG_REST});
+
             return RandomChangeStatus({RPG_GO_CAMP, RPG_GO_GRIND, RPG_WANDER_RANDOM, RPG_WANDER_NPC, RPG_DO_QUEST,
                                        RPG_TRAVEL_FLIGHT, RPG_REST, RPG_OUTDOOR_PVP, RPG_DO_GATHER});
 

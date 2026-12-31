@@ -92,6 +92,10 @@ struct NewRpgInfo
 
     uint32 startT{0};  // start timestamp of the current status
 
+    // Capital city that the bot populates (Playerbots.CityPopulateWithRealPlayer), 0 when none.
+    // RandomPlayerbotMgr sets and clears it on the world thread.
+    uint32 cityVisitZone{0};
+
     // MOVE_FAR
     float nearestMoveFarDis{FLT_MAX};
     uint32 stuckTs{0};

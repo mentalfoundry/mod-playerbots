@@ -52,6 +52,28 @@ Playerbots.GuildBotsLogoutDelay = 300
 
 It works well with `Playerbots.DisabledWithoutRealPlayer = 1`, which keeps all random bots offline while no real player is online.
 
+### Busier capital cities while a real player is there
+
+Without this option, random bots go to a capital city only now and then, and leave again after a few minutes. A capital city usually holds only one or two bots. With this option on, idle random bots are brought into a capital city while a real player is in it:
+
+- The bots arrive at city NPCs such as the bank, auction house, inn, flight master, trainers and vendors. Each arrival spot is at least 60 yards from every real player, so you do not see bots appear.
+- Only bots of the city's faction arrive. Shattrath and Dalaran take bots of both factions, and only bots of level 58+ and 68+.
+- Bots below `CityPopulateMinLevel`, grouped bots, bots in combat, and bots in a zone with a real player are not used. Your friends' levelling zones are not emptied.
+- In the city the bots only wander, visit NPCs and rest. They do not leave for quests, grinding or flights.
+- `CityPopulateStayTime` seconds after the last real player leaves the city, the bots go back to their normal activities. Most leave on their own. The others are teleported away 5 to 20 minutes later.
+
+The option is off by default. To turn it on, set this in `playerbots.conf`:
+
+```ini
+Playerbots.CityPopulateWithRealPlayer = 1
+Playerbots.CityPopulateTarget = 25            # bots in the city
+Playerbots.CityPopulateMinLevel = 10
+Playerbots.CityPopulateArrivalsPerCheck = 4   # bots that arrive at each randombot update (RandomBotUpdateInterval)
+Playerbots.CityPopulateStayTime = 300         # seconds after the last real player left
+```
+
+The bots come from the existing random bot population, so no more bots log in. With the default `RandomBotUpdateInterval` of 20 seconds, a city is full after about two minutes.
+
 ### Pick a race with `addclass`
 
 `addclass` adds a bot of a given class from the addclass account pool. On this branch it also takes an optional race. The race and gender can be in any order:

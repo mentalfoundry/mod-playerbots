@@ -109,6 +109,11 @@ bool PlayerbotAIConfig::Initialize()
     GuildBotsOnlyWithRealGuildmates = sConfigMgr->GetOption<bool>("Playerbots.GuildBotsOnlyWithRealGuildmates", false);
     GuildBotsLoginDelay = sConfigMgr->GetOption<int32>("Playerbots.GuildBotsLoginDelay", 30);
     GuildBotsLogoutDelay = sConfigMgr->GetOption<int32>("Playerbots.GuildBotsLogoutDelay", 300);
+    CityPopulateWithRealPlayer = sConfigMgr->GetOption<bool>("Playerbots.CityPopulateWithRealPlayer", false);
+    CityPopulateTarget = sConfigMgr->GetOption<int32>("Playerbots.CityPopulateTarget", 25);
+    CityPopulateMinLevel = sConfigMgr->GetOption<int32>("Playerbots.CityPopulateMinLevel", 10);
+    CityPopulateArrivalsPerCheck = sConfigMgr->GetOption<int32>("Playerbots.CityPopulateArrivalsPerCheck", 4);
+    CityPopulateStayTime = sConfigMgr->GetOption<int32>("Playerbots.CityPopulateStayTime", 300);
 
     FarDistance = sConfigMgr->GetOption<float>("Playerbots.FarDistance", 20.0f);
     SightDistance = sConfigMgr->GetOption<float>("Playerbots.SightDistance", 100.0f);

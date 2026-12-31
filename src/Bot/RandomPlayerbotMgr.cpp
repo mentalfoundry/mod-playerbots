@@ -363,6 +363,10 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
     if (sPlayerbotAIConfig.GuildBotsOnlyWithRealGuildmates)
         UpdateGuildBotPresence();
 
+    // Also runs after the option is disabled, to release the bots that still populate a city
+    if (sPlayerbotAIConfig.CityPopulateWithRealPlayer || !_cityVisitors.empty())
+        UpdateCityPopulation();
+
     // Copied deliberately: ProcessBot() erases from currentBots while this is
     // being iterated below, so the loops must run over a snapshot.
     std::unordered_set<uint32> availableBots = currentBots;
@@ -1114,6 +1118,196 @@ void RandomPlayerbotMgr::UpdateGuildBotPresence()
         itr = IsGuildBotsAllowedOnline(*itr) ? std::next(itr) : _realGuildBotsQueued.erase(itr);
 }
 
+// Minimum distance in yards between a real player and the arrival spot of a bot, so that no player sees it appear
+static constexpr float CITY_ARRIVAL_MIN_PLAYER_DISTANCE = 60.0f;
+// Minimum distance in yards between a real player and a bot that is selected to populate a city
+static constexpr float CITY_VISITOR_MIN_PLAYER_DISTANCE = 150.0f;
+// Minimum bot level for the Outland and Northrend capitals
+static constexpr uint32 CITY_SHATTRATH_MIN_LEVEL = 58;
+static constexpr uint32 CITY_DALARAN_MIN_LEVEL = 68;
+// Fallback teleport after a bot is released from a city, in seconds. Most bots leave before it on their own.
+static constexpr uint32 CITY_RELEASE_TELEPORT_MIN = 5 * MINUTE;
+static constexpr uint32 CITY_RELEASE_TELEPORT_MAX = 20 * MINUTE;
+
+// World thread only. Teleports idle randombots into the capital cities that hold a real player, and releases them
+// CityPopulateStayTime seconds after the last real player left the city.
+void RandomPlayerbotMgr::UpdateCityPopulation()
+{
+    time_t const now = time(nullptr);
+    bool const enabled = sPlayerbotAIConfig.CityPopulateWithRealPlayer;
+
+    // Real players in capital cities, and all zones that hold a real player
+    std::unordered_map<uint32, std::vector<Player*>> realPlayersByCity;
+    std::unordered_set<uint32> realPlayerZones;
+    for (Player* player : players)
+    {
+        if (!enabled)
+            break;
+
+        if (!player || !player->IsInWorld() || player->IsGameMaster() || !IsRealPlayer(player))
+            continue;
+
+        uint32 const zoneId = player->GetZoneId();
+        realPlayerZones.insert(zoneId);
+
+        TeamId cityTeam;
+        if (TravelMgr::GetCapitalTeam(zoneId, cityTeam))
+        {
+            realPlayersByCity[zoneId].push_back(player);
+            _cityRealPlayerLastSeen[zoneId] = now;
+        }
+    }
+
+    // Keep the visitors of the active cities in their city, and release the others
+    for (auto itr = _cityVisitors.begin(); itr != _cityVisitors.end();)
+    {
+        uint32 const botId = itr->first;
+        uint32 const zoneId = itr->second;
+        Player* bot = GetPlayerBot(botId);
+        PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+
+        if (botAI && bot->IsBeingTeleported())
+        {
+            ++itr;
+            continue;
+        }
+
+        auto const seen = _cityRealPlayerLastSeen.find(zoneId);
+        bool const cityActive = enabled && seen != _cityRealPlayerLastSeen.end() &&
+                                now <= seen->second + time_t(sPlayerbotAIConfig.CityPopulateStayTime);
+
+        if (botAI && cityActive && bot->GetZoneId() == zoneId && !bot->GetGroup())
+        {
+            // A bot AI reset clears the city marker: set it again and stop the status that the bot selected without it
+            if (botAI->rpgInfo.cityVisitZone != zoneId)
+            {
+                botAI->rpgInfo.cityVisitZone = zoneId;
+                botAI->rpgInfo.ChangeToIdle();
+            }
+
+            ++itr;
+            continue;
+        }
+
+        if (botAI)
+        {
+            botAI->rpgInfo.cityVisitZone = 0;
+            ScheduleTeleport(botId, urand(CITY_RELEASE_TELEPORT_MIN, CITY_RELEASE_TELEPORT_MAX));
+        }
+
+        itr = _cityVisitors.erase(itr);
+    }
+
+    for (auto itr = _cityRealPlayerLastSeen.begin(); itr != _cityRealPlayerLastSeen.end();)
+    {
+        bool const expired = now > itr->second + time_t(sPlayerbotAIConfig.CityPopulateStayTime);
+        itr = expired ? _cityRealPlayerLastSeen.erase(itr) : std::next(itr);
+    }
+
+    if (realPlayersByCity.empty())
+        return;
+
+    // Count the bots in each city, and collect the bots that can populate a city
+    std::unordered_map<uint32, uint32> botsInCity;
+    std::vector<Player*> candidates;
+    for (auto const& [guid, bot] : playerBots)
+    {
+        if (!bot || !bot->IsInWorld() || !IsRandomBot(bot))
+            continue;
+
+        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+        if (!botAI)
+            continue;
+
+        uint32 const zoneId = bot->GetZoneId();
+        auto const city = realPlayersByCity.find(zoneId);
+        if (city != realPlayersByCity.end())
+        {
+            TeamId cityTeam;
+            TravelMgr::GetCapitalTeam(zoneId, cityTeam);
+            if (cityTeam == TEAM_NEUTRAL || cityTeam == bot->GetTeamId())
+                ++botsInCity[zoneId];
+
+            continue;
+        }
+
+        if (_cityVisitors.contains(guid.GetCounter()) || realPlayerZones.contains(zoneId))
+            continue;
+
+        if (bot->GetLevel() < sPlayerbotAIConfig.CityPopulateMinLevel || bot->GetGroup() || bot->IsInCombat() ||
+            !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInFlight() || bot->InBattleground() ||
+            bot->InBattlegroundQueue() || bot->GetMap()->Instanceable())
+            continue;
+
+        if (botAI->HasPlayerNearby(CITY_VISITOR_MIN_PLAYER_DISTANCE))
+            continue;
+
+        candidates.push_back(bot);
+    }
+
+    std::shuffle(candidates.begin(), candidates.end(), RandomEngine::Instance());
+
+    for (auto const& [zoneId, cityPlayers] : realPlayersByCity)
+    {
+        uint32 const count = botsInCity[zoneId];
+        if (count >= sPlayerbotAIConfig.CityPopulateTarget)
+            continue;
+
+        // Arrival spots out of sight of the real players in the city
+        std::vector<WorldLocation> spots;
+        for (WorldLocation const& spot : sTravelMgr.GetCapitalSpots(zoneId))
+        {
+            bool const hidden = std::none_of(cityPlayers.begin(), cityPlayers.end(),
+                                             [&spot](Player* player)
+                                             {
+                                                 return player->GetMapId() == spot.GetMapId() &&
+                                                        player->GetExactDist(spot) < CITY_ARRIVAL_MIN_PLAYER_DISTANCE;
+                                             });
+            if (hidden)
+                spots.push_back(spot);
+        }
+
+        if (spots.empty())
+            continue;
+
+        TeamId cityTeam;
+        TravelMgr::GetCapitalTeam(zoneId, cityTeam);
+        uint32 minLevel = sPlayerbotAIConfig.CityPopulateMinLevel;
+        if (zoneId == AREA_SHATTRATH_CITY)
+            minLevel = std::max(minLevel, CITY_SHATTRATH_MIN_LEVEL);
+        else if (zoneId == AREA_DALARAN)
+            minLevel = std::max(minLevel, CITY_DALARAN_MIN_LEVEL);
+
+        uint32 const arrivals =
+            std::min(sPlayerbotAIConfig.CityPopulateTarget - count, sPlayerbotAIConfig.CityPopulateArrivalsPerCheck);
+        uint32 arrived = 0;
+        for (Player*& bot : candidates)
+        {
+            if (arrived >= arrivals)
+                break;
+
+            if (!bot || bot->GetLevel() < minLevel || (cityTeam != TEAM_NEUTRAL && cityTeam != bot->GetTeamId()))
+                continue;
+
+            // RandomTeleport rejects a spot that is not valid for the bot, for example a low level bot far from its
+            // start zone
+            RandomTeleport(bot, spots, false);
+            if (bot->IsBeingTeleported())
+            {
+                // Set after the teleport, because RandomTeleport resets the bot AI
+                GET_PLAYERBOT_AI(bot)->rpgInfo.cityVisitZone = zoneId;
+                _cityVisitors[bot->GetGUID().GetCounter()] = zoneId;
+                ++arrived;
+            }
+
+            bot = nullptr;  // used: not a candidate for another city
+        }
+
+        if (arrived)
+            LOG_DEBUG("playerbots", "City {}: {} bots, {} bots arrive", zoneId, count, arrived);
+    }
+}
+
 // Population target for RandomBotCountMode 2: a 24 hour cycle ramping from MinRandomBots at RandomBotCountMinTime
 // up to MaxRandomBots at RandomBotCountMaxTime, then back down. The target population count is calculated from the
 // clock at each interval, so the count is never desynced by a server shutdown/restart.
@@ -1845,6 +2039,10 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
         botAI->LeaveOrDisbandGroup();
         LOG_INFO("playerbots", "Bot {} remove from group since leader is random bot.", bot->GetName().c_str());
     }
+
+    // A bot that populates a capital city is not randomized or teleported until it is released
+    if (_cityVisitors.contains(botId))
+        return false;
 
     // only randomize and teleport idle bots
     bool idleBot = false;

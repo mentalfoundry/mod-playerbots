@@ -286,6 +286,11 @@ private:
     std::unordered_map<uint32, time_t> _realGuildOnlineSince;  // guild -> when its real members came online
     std::unordered_map<uint32, time_t> _realGuildLastSeen;     // guild -> last time a real member was online
     std::unordered_set<uint32> _realGuildBotsQueued;           // guilds whose bots were queued for login this session
+
+    // City population: randombots in a capital city with a real player (Playerbots.CityPopulateWithRealPlayer)
+    void UpdateCityPopulation();
+    std::unordered_map<uint32, time_t> _cityRealPlayerLastSeen;  // capital zone -> last time a real player was in it
+    std::unordered_map<uint32, uint32> _cityVisitors;            // bot -> capital zone that the bot populates
     void ScheduleRandomize(uint32 bot, uint32 time);
     void RandomTeleport(Player* bot);
     void RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false);
